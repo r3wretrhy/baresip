@@ -22,6 +22,7 @@ add_executable(${PROJECT_NAME}
   jbuf.c
   jbuf_gnack.c
   message.c
+  presence.c
   net.c
   peerconn.c
   play.c

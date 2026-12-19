@@ -277,6 +277,7 @@ int test_jbuf_adaptive(void);
 int test_jbuf_video(void);
 int test_jbuf_gnack(void);
 int test_message(void);
+int test_presence_publish_quit(void);
 int test_network(void);
 int test_peerconn(void);
 int test_play(void);
