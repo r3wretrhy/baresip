@@ -33,7 +33,8 @@ struct auresamp_st {
 		struct aufilt_dec_st daf;
 	} u;                     /* inheritance                              */
 
-	int16_t *sampv;          /* s16le audio data buffer                  */
+	int16_t *sampv;          /* audio format conversion buffer           */
+	size_t sampsz;           /* size of sampv buffer                     */
 	int16_t *rsampv;         /* resampled data                           */
 	size_t rsampsz;          /* size of rsampv buffer                    */
 	struct auresamp resamp;  /* resampler                                */
@@ -69,48 +70,44 @@ static void dec_destructor(void *arg)
 }
 
 
-static int sampv_alloc(struct auresamp_st *st, struct auframe *af)
+static int sampv_check_size(struct auresamp_st *st, size_t size)
 {
-	size_t psize_out;
-	size_t psize;
+	if (st->sampsz >= size)
+		return 0;
 
-	/* s16le used internally */
-	psize = af->sampc * af->ch * 2;
-
-	/* output format == input format */
-	psize_out = aufmt_sample_size(af->fmt) * af->sampc *
-			st->oprm.srate * st->oprm.ch / (af->srate * af->ch);
-
-	st->sampv = mem_zalloc(max(psize, psize_out), NULL);
-
+	st->sampsz = 0;
+	st->sampv = mem_deref(st->sampv);
+	st->sampv = mem_zalloc(size, NULL);
 	if (!st->sampv)
 		return ENOMEM;
 
+	st->sampsz = size;
 	return 0;
 }
 
 
 static int rsampv_check_size(struct auresamp_st *st, struct auframe *af)
 {
-	size_t ptime;
+	size_t in_denom = (size_t)af->srate * af->ch;
+	size_t out_sampc;
 	size_t psize;
 
-	ptime = af->sampc * 1000 / af->srate;
-	psize = ptime * st->oprm.srate * st->oprm.ch *
-		aufmt_sample_size(af->fmt) / 1000;
+	out_sampc = (af->sampc * st->oprm.srate * st->oprm.ch + in_denom - 1) /
+		    in_denom;
+	psize = out_sampc * sizeof(int16_t);
 
 	/* auresamp minimum output size is the input size */
-	psize = max(psize, auframe_size(af));
+	psize = max(psize, af->sampc * sizeof(int16_t));
 	if (st->rsampsz < psize) {
 		st->rsampsz = 0;
 		st->rsampv = mem_deref(st->rsampv);
 		st->rsampv = mem_zalloc(psize, NULL);
+		if (!st->rsampv)
+			return ENOMEM;
+
+		st->rsampsz = psize;
 	}
 
-	if (!st->rsampv)
-		return ENOMEM;
-
-	st->rsampsz = psize;
 	return 0;
 }
 
@@ -173,21 +170,18 @@ static int common_resample(struct auresamp_st *st, struct auframe *af)
 
 	if (st->oprm.srate == af->srate && st->oprm.ch == af->ch) {
 		st->rsampsz = 0;
+		st->sampsz = 0;
 		st->rsampv = mem_deref(st->rsampv);
 		st->sampv  = mem_deref(st->sampv);
 		return 0;
 	}
 
-	if (af->fmt != AUFMT_S16LE || st->oprm.fmt != AUFMT_S16LE) {
-		if (!st->sampv)
-			err = sampv_alloc(st, af);
-
+	sampv = af->sampv;
+	if (af->fmt != AUFMT_S16LE) {
+		err = sampv_check_size(st, af->sampc * sizeof(int16_t));
 		if (err)
 			return err;
-	}
 
-	sampv  = af->sampv;
-	if (af->fmt != AUFMT_S16LE) {
 		auconv_to_s16(st->sampv, af->fmt, af->sampv, af->sampc);
 		sampv = st->sampv;
 	}
@@ -200,24 +194,30 @@ static int common_resample(struct auresamp_st *st, struct auframe *af)
 	if (err)
 		return err;
 
-	rsampc = st->rsampsz / 2;
+	rsampc = st->rsampsz / sizeof(int16_t);
 	err = auresamp(&st->resamp, st->rsampv, &rsampc, sampv, af->sampc);
 	if (err) {
 		warning("resample: auresamp error (%m)\n", err);
 		return err;
 	}
 
-	af->sampc = rsampc;
-	af->fmt   = st->oprm.fmt;
-	af->srate = st->oprm.srate;
-	af->ch    = st->oprm.ch;
 	if (st->oprm.fmt != AUFMT_S16LE) {
+		err = sampv_check_size(st, rsampc *
+				       aufmt_sample_size(st->oprm.fmt));
+		if (err)
+			return err;
+
 		auconv_from_s16(st->oprm.fmt, st->sampv, st->rsampv, rsampc);
 		af->sampv = st->sampv;
 	}
 	else {
 		af->sampv = st->rsampv;
 	}
+
+	af->sampc = rsampc;
+	af->fmt   = st->oprm.fmt;
+	af->srate = st->oprm.srate;
+	af->ch    = st->oprm.ch;
 
 	return err;
 }
