@@ -498,6 +498,8 @@ void mediatrack_sdp_attr_decode(struct media_track *media);
 /*
  * Stream RTP receiver
  */
+int  rtprecv_init(void);
+void rtprecv_close(void);
 int  rtprecv_alloc(struct rtp_receiver **rxp,
 		   struct stream *strm,
 		   const char *name,

@@ -118,20 +118,77 @@ const char *test_datapath(void)
 }
 
 
+/* Drop process-global leftovers so the next case shares a baseline. */
+static void test_release_globals(void)
+{
+	struct dnsc *dnsc;
+
+	/* Closed fd handlers stay queued until the next poll. */
+	re_fhs_flush();
+
+	dnsc = net_dnsc(baresip_network());
+	if (dnsc)
+		dnsc_cache_flush(dnsc);
+}
+
+
+static int test_mem_check(const char *name, const struct memstat *before)
+{
+	struct memstat after;
+
+	/* Release builds compile libre without memory statistics. */
+	if (mem_get_stat(&after))
+		return 0;
+
+	if (after.blocks_cur == before->blocks_cur &&
+	    after.bytes_cur == before->bytes_cur)
+		return 0;
+
+	warning("%s: memory not cleaned up "
+		"(blocks %zu -> %zu, bytes %zu -> %zu)\n",
+		name,
+		before->blocks_cur, after.blocks_cur,
+		before->bytes_cur, after.bytes_cur);
+
+	if (after.blocks_cur > before->blocks_cur) {
+		mem_debug_tail((uint32_t)
+			(after.blocks_cur - before->blocks_cur));
+	}
+
+	return EFAULT;
+}
+
+
 static int run_one_test(const struct test *test)
 {
 	struct config *config = conf_config();
 	enum rtp_receive_mode rxmode = config->avt.rxmode;
+	struct memstat before;
+	bool have_mem;
 	int err;
 
 	re_printf("[ RUN      ] %s (rx %s)\n",
 		  test->name, rtp_receive_mode_str(rxmode));
+
+	have_mem = (0 == mem_get_stat(&before));
 
 	err = test->exec();
 	if (err) {
 		warning("%s (rx %s): test failed (%m)\n",
 			test->name, rtp_receive_mode_str(rxmode), err);
 		return err;
+	}
+
+	test_release_globals();
+
+	if (have_mem) {
+		err = test_mem_check(test->name, &before);
+		if (err) {
+			warning("%s (rx %s): test failed (%m)\n",
+				test->name, rtp_receive_mode_str(rxmode),
+				err);
+			return err;
+		}
 	}
 
 	re_printf("[       OK ]\n");
@@ -170,24 +227,13 @@ static int run_one_test_rxmode(const struct test *test, struct pl *rxmode)
 static int run_tests(void)
 {
 	size_t i;
-	struct config *config = conf_config();
-	enum rtp_receive_mode rxmode = config->avt.rxmode;
 	int err;
 
 	for (i=0; i<RE_ARRAY_SIZE(tests); i++) {
 
-		re_printf("[ RUN      ] %s (rx %s)\n",
-			  tests[i].name, rtp_receive_mode_str(rxmode));
-
-		err = tests[i].exec();
-		if (err) {
-			warning("%s (rx %s): test failed (%m)\n",
-				tests[i].name, rtp_receive_mode_str(rxmode),
-				err);
+		err = run_one_test(&tests[i]);
+		if (err)
 			return err;
-		}
-
-		re_printf("[       OK ]\n");
 	}
 
 	return 0;
