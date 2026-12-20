@@ -162,6 +162,7 @@ int cparam_ua_decode(struct cparam_ua **prmp,
 	err = re_regex(prm, str_len(prm),
 		       "[~ \t\r\n<]*[ \t\r\n]*<[^>]+>[ \t\r\n]*",
 		       &cp->dname, NULL, &cp->uri, NULL);
+	bool bracketed = !err;
 	if (err) {
 		cp->dname = pl_null;
 
@@ -181,7 +182,7 @@ int cparam_ua_decode(struct cparam_ua **prmp,
 		goto out;
 	}
 
-	prm = cp->uri.p + cp->uri.l;
+	prm = cp->uri.p + cp->uri.l + (bracketed ? 1 : 0);
 	struct pl pla = PL("sendrecv");
 	struct pl plv = PL("sendrecv");
 	struct pl pl;
