@@ -234,6 +234,32 @@ int test_cparam_ua_decode(void)
 			.vdir = SDP_RECVONLY,
 		},
 	},
+	{
+		.prm = "\"display name\" <sip:user@domain>",
+		.cp = {
+			.dname = PL("display name"),
+			.uri = PL("sip:user@domain"),
+			.adir = SDP_SENDRECV,
+			.vdir = SDP_SENDRECV,
+		},
+	},
+	{
+		.prm = "displayname <sip:user@domain> sendonly",
+		.cp = {
+			.dname = PL("displayname"),
+			.uri = PL("sip:user@domain"),
+			.adir = SDP_SENDONLY,
+			.vdir = SDP_SENDONLY,
+		},
+	},
+	{
+		.prm = "<sip:user@domain> recvonly",
+		.cp = {
+			.uri = PL("sip:user@domain"),
+			.adir = SDP_RECVONLY,
+			.vdir = SDP_RECVONLY,
+		},
+	},
 	};
 
 	struct cparam_ua *cp = NULL;
