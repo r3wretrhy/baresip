@@ -139,7 +139,7 @@ int sdp_decode_multipart(const struct pl *ctype_prm, struct mbuf *mb)
 		return EINVAL;
 
 	/* fetch the boundary tag, excluding quotes */
-	int err = re_regex(ctype_prm->p, ctype_prm->l, "boundary=[~]+", &bnd);
+	int err = msg_param_decode(ctype_prm, "boundary", &bnd);
 	if (err)
 		return err;
 
