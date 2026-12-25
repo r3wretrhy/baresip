@@ -564,6 +564,18 @@ static bool sip_msg_handler(const struct sip_msg *msg, void *arg)
 
 	srv->tp_last = msg->tp;
 
+	/* Leave the client transaction open so quit can race it. */
+	if (srv->suspend_publish && msg->req &&
+	    0 == pl_strcmp(&msg->met, "PUBLISH")) {
+
+		++srv->n_publish_req;
+
+		if (!srv->publish_msg)
+			srv->publish_msg = mem_ref((void *)msg);
+
+		return true;
+	}
+
 	if (0 == pl_strcmp(&msg->met, "REGISTER")) {
 		++srv->n_register_req;
 		srv->register_src = msg->src;
@@ -610,6 +622,8 @@ static void destructor(void *arg)
 	struct sip_server *srv = arg;
 
 	srv->terminate = true;
+
+	srv->publish_msg = mem_deref(srv->publish_msg);
 
 	sip_close(srv->sip, false);
 	mem_deref(srv->sip);

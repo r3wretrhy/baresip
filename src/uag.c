@@ -634,6 +634,9 @@ void ua_close(void)
 #endif
 
 	list_flush(&uag.ual);
+
+	/* Stack is closed. Do not keep this for a later ua_init(). */
+	uag.delayed_close = false;
 }
 
 

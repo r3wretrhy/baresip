@@ -21,6 +21,9 @@ struct sip_server {
 	unsigned instance;
 
 	unsigned n_register_req;
+	unsigned n_publish_req;
+	bool suspend_publish;
+	struct sip_msg *publish_msg;
 	enum sip_transp tp_last;
 	enum sip_transp tp_invite;
 	struct sa register_src;

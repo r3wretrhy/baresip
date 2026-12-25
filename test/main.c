@@ -79,6 +79,7 @@ static const struct test tests[] = {
 	TEST(test_jbuf_video),
 	TEST(test_jbuf_gnack),
 	TEST(test_message),
+	TEST(test_presence_publish_quit),
 	TEST(test_network),
 	TEST(test_peerconn),
 	TEST(test_play),
