@@ -111,3 +111,105 @@ int test_sdp_fingerprint_decode(void)
  out:
 	return err;
 }
+
+
+/* internal, see src/sdp.c */
+int sdp_decode_multipart(const struct pl *ctype_prm, struct mbuf *mb);
+
+
+static const char multipart_sdp[] =
+	"v=0\r\n"
+	"o=- 1 1 IN IP4 127.0.0.1\r\n"
+	"s=-\r\n"
+	"c=IN IP4 127.0.0.1\r\n"
+	"t=0 0\r\n"
+	"m=audio 50000 RTP/AVP 0\r\n"
+	"a=rtpmap:0 PCMU/8000\r\n"
+	"a=sendrecv\r\n";
+
+
+static const char multipart_body[] =
+	"--bnd42\r\n"
+	"Content-Type: text/plain\r\n"
+	"\r\n"
+	"not an sdp\r\n"
+	"--bnd42\r\n"
+	"Content-Type: application/sdp\r\n"
+	"\r\n"
+	"v=0\r\n"
+	"o=- 1 1 IN IP4 127.0.0.1\r\n"
+	"s=-\r\n"
+	"c=IN IP4 127.0.0.1\r\n"
+	"t=0 0\r\n"
+	"m=audio 50000 RTP/AVP 0\r\n"
+	"a=rtpmap:0 PCMU/8000\r\n"
+	"a=sendrecv\r\n"
+	"--bnd42--\r\n";
+
+
+static int multipart_check(const char *ctype)
+{
+	struct mbuf *mb = NULL;
+	struct pl prm;
+	struct pl body;
+	int err;
+
+	mb = mbuf_alloc(str_len(multipart_body) + 1);
+	if (!mb)
+		return ENOMEM;
+
+	err = mbuf_write_str(mb, multipart_body);
+	if (err)
+		goto out;
+
+	mbuf_set_pos(mb, 0);
+	pl_set_str(&prm, ctype);
+
+	err = sdp_decode_multipart(&prm, mb);
+	if (err)
+		goto out;
+
+	pl_set_mbuf(&body, mb);
+	if (body.l != str_len(multipart_sdp) ||
+	    0 != memcmp(body.p, multipart_sdp, body.l)) {
+		warning("sdp: multipart body mismatch for '%s'\n",
+			ctype);
+		err = EBADMSG;
+	}
+
+ out:
+	mem_deref(mb);
+	return err;
+}
+
+
+int test_sdp_multipart_decode(void)
+{
+	static const char *ok[] = {
+		";boundary=bnd42",
+		";boundary=\"bnd42\"",
+		";boundary=bnd42;charset=utf-8",
+		";boundary=\"bnd42\";charset=utf-8",
+		"; boundary = \"bnd42\"",
+		";charset=utf-8;boundary=bnd42",
+	};
+	unsigned i;
+	int err = 0;
+
+	for (i = 0; i < RE_ARRAY_SIZE(ok); i++) {
+		err = multipart_check(ok[i]);
+		if (err) {
+			warning("sdp: multipart decode failed for '%s'"
+				" (%m)\n", ok[i], err);
+			goto out;
+		}
+	}
+
+	/* no boundary parameter */
+	err = multipart_check(";charset=utf-8");
+	ASSERT_TRUE(err != 0);
+	err = 0;
+
+ out:
+	return err;
+}
