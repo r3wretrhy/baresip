@@ -134,6 +134,12 @@ int baresip_init(struct config *cfg)
 		return err;
 	}
 
+	err = rtprecv_init();
+	if (err) {
+		warning("baresip: rtprecv init failed: %m\n", err);
+		return err;
+	}
+
 	err = cmd_register(baresip.commands, corecmdv,RE_ARRAY_SIZE(corecmdv));
 	if (err)
 		return err;
@@ -147,6 +153,8 @@ int baresip_init(struct config *cfg)
  */
 void baresip_close(void)
 {
+	rtprecv_close();
+
 	cmd_unregister(baresip.commands, corecmdv);
 
 	baresip.message = mem_deref(baresip.message);

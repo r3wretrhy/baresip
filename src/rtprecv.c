@@ -65,6 +65,7 @@ enum work_type {
 
 
 struct work {
+	struct le le;
 	enum work_type type;
 	struct rtp_receiver *rx;
 	union {
@@ -88,6 +89,146 @@ static void async_work_main(int err, void *arg);
 static void work_destructor(void *arg);
 
 
+/* One wake-up for every RX thread. re_async keeps surplus work
+ * objects, so a job per RTCP packet grows the pool for good.
+ */
+static struct {
+	mtx_t *mtx;
+	struct list pending;
+	bool posted;
+} rxwork;
+
+
+static void rxwork_handler(int err, void *arg);
+
+
+int rtprecv_init(void)
+{
+	if (rxwork.mtx)
+		return 0;
+
+	list_init(&rxwork.pending);
+	rxwork.posted = false;
+
+	return mutex_alloc(&rxwork.mtx);
+}
+
+
+void rtprecv_close(void)
+{
+	struct le *le;
+
+	if (!rxwork.mtx)
+		return;
+
+	/* Drop a queued wake so it cannot run after the mutex is gone. */
+	re_thread_async_main_cancel((intptr_t)&rxwork);
+
+	mtx_lock(rxwork.mtx);
+	le = list_head(&rxwork.pending);
+	while (le) {
+		struct work *w = le->data;
+
+		le = le->next;
+		list_unlink(&w->le);
+		mem_deref(w);
+	}
+	rxwork.posted = false;
+	mtx_unlock(rxwork.mtx);
+
+	rxwork.mtx = mem_deref(rxwork.mtx);
+}
+
+
+static void rxwork_cancel(struct rtp_receiver *rx)
+{
+	struct le *le;
+
+	if (!rxwork.mtx || !rx)
+		return;
+
+	mtx_lock(rxwork.mtx);
+	le = list_head(&rxwork.pending);
+	while (le) {
+		struct work *w = le->data;
+
+		le = le->next;
+		if (w->rx != rx)
+			continue;
+
+		list_unlink(&w->le);
+		mem_deref(w);
+	}
+	mtx_unlock(rxwork.mtx);
+}
+
+
+/* Takes ownership of w. */
+static int rxwork_submit(struct work *w)
+{
+	bool wake = false;
+	int err;
+
+	if (!w)
+		return EINVAL;
+
+	if (!rxwork.mtx) {
+		mem_deref(w);
+		return EINVAL;
+	}
+
+	mtx_lock(rxwork.mtx);
+	list_append(&rxwork.pending, &w->le, w);
+	if (!rxwork.posted) {
+		rxwork.posted = true;
+		wake = true;
+	}
+	mtx_unlock(rxwork.mtx);
+
+	if (!wake)
+		return 0;
+
+	err = re_thread_async_main_id((intptr_t)&rxwork, NULL,
+				      rxwork_handler, NULL);
+	if (err) {
+		mtx_lock(rxwork.mtx);
+		rxwork.posted = false;
+		mtx_unlock(rxwork.mtx);
+	}
+
+	return err;
+}
+
+
+static void rxwork_handler(int err, void *arg)
+{
+	(void)err;
+	(void)arg;
+
+	for (;;) {
+		struct le *le;
+		struct work *w;
+
+		if (!rxwork.mtx)
+			return;
+
+		mtx_lock(rxwork.mtx);
+		le = list_head(&rxwork.pending);
+		if (!le) {
+			rxwork.posted = false;
+			mtx_unlock(rxwork.mtx);
+			return;
+		}
+
+		w = le->data;
+		list_unlink(&w->le);
+		mtx_unlock(rxwork.mtx);
+
+		async_work_main(0, w);
+	}
+}
+
+
 /*
  * functions that run in RX thread (if "rxmode thread" is configured)
  */
@@ -106,10 +247,10 @@ static void pass_rtcp_work(struct rtp_receiver *rx, struct rtcp_msg *msg)
 	if (!w)
 		return;
 
-	w->type    = WORK_RTCP;
-	w->rx      = rx;
-	w->u.rtcp  = mem_ref(msg);
-	re_thread_async_main_id((intptr_t)rx, NULL, async_work_main, w);
+	w->type   = WORK_RTCP;
+	w->rx     = rx;
+	w->u.rtcp = mem_ref(msg);
+	rxwork_submit(w);
 }
 
 
@@ -129,7 +270,7 @@ static int pass_pt_work(struct rtp_receiver *rx, uint8_t pt, struct mbuf *mb)
 	w->u.pt.pt = pt;
 	w->u.pt.mb = mbuf_dup(mb);
 
-	return re_thread_async_main_id((intptr_t)rx, NULL, async_work_main, w);
+	return rxwork_submit(w);
 }
 
 
@@ -143,10 +284,13 @@ static void pass_rtpestab_work(struct rtp_receiver *rx)
 	}
 
 	w = mem_zalloc(sizeof(*w), work_destructor);
+	if (!w)
+		return;
+
 	w->type = WORK_RTPESTAB;
 	w->rx   = rx;
 
-	re_thread_async_main_id((intptr_t)rx, NULL, async_work_main, w);
+	rxwork_submit(w);
 }
 
 
@@ -161,12 +305,15 @@ static void pass_mnat_work(struct rtp_receiver *rx, const struct sa *raddr1,
 	}
 
 	w = mem_zalloc(sizeof(*w), work_destructor);
+	if (!w)
+		return;
+
 	w->type = WORK_MNATCONNH;
 	w->rx   = rx;
 	sa_cpy(&w->u.mnat.raddr1, raddr1);
 	sa_cpy(&w->u.mnat.raddr2, raddr2);
 
-	re_thread_async_main_id((intptr_t)rx, NULL, async_work_main, w);
+	rxwork_submit(w);
 }
 
 
@@ -749,7 +896,7 @@ static void destructor(void *arg)
 		re_atomic_rlx_set(&rx->stop, true);
 		thrd_join(rx->thr, NULL);
 		re_atomic_rlx_set(&rx->run, false);
-		re_thread_async_main_cancel((intptr_t)rx);
+		rxwork_cancel(rx);
 	}
 	else {
 		udp_thread_detach(rtp_sock(rx->rtp));
