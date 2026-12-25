@@ -1519,6 +1519,58 @@ static int test_media_base(enum aufmt sndfmt, enum aufmt acfmt)
 }
 
 
+int test_auresamp_format_resize(void)
+{
+	struct aufilt *af_mod;
+	struct aufilt_dec_st *dec = NULL;
+	struct aufilt_prm oprm = {
+		.srate = 48000,
+		.ch = 1,
+		.fmt = AUFMT_FLOAT
+	};
+	int16_t buf1[320] = {0};
+	int16_t buf2[640] = {0};
+	struct auframe f1;
+	struct auframe f2;
+	void *ctx = NULL;
+	struct le *le;
+	int err;
+
+	err = module_load(".", "auresamp");
+	TEST_ERR(err);
+
+	le = list_head(baresip_aufiltl());
+	ASSERT_TRUE(le != NULL);
+	af_mod = le->data;
+	ASSERT_TRUE(af_mod != NULL);
+
+	err = af_mod->decupdh(&dec, &ctx, af_mod, &oprm, NULL);
+	TEST_ERR(err);
+
+	/* 20 ms 16 kHz S16LE -> 48 kHz FLOAT (output larger than S16LE) */
+	auframe_init(&f1, AUFMT_S16LE, buf1, RE_ARRAY_SIZE(buf1), 16000, 1);
+	err = af_mod->dech(dec, &f1);
+	TEST_ERR(err);
+	ASSERT_EQ(AUFMT_FLOAT, f1.fmt);
+	ASSERT_EQ(48000, f1.srate);
+	ASSERT_EQ(960, (int)f1.sampc);
+
+	/* Larger subsequent frame (40 ms) must grow sampv and rsampv safely */
+	auframe_init(&f2, AUFMT_S16LE, buf2, RE_ARRAY_SIZE(buf2), 16000, 1);
+	err = af_mod->dech(dec, &f2);
+	TEST_ERR(err);
+	ASSERT_EQ(AUFMT_FLOAT, f2.fmt);
+	ASSERT_EQ(48000, f2.srate);
+	ASSERT_EQ(1920, (int)f2.sampc);
+
+ out:
+	mem_deref(dec);
+	module_unload("auresamp");
+
+	return err;
+}
+
+
 int test_call_format_float(void)
 {
 	int err;
